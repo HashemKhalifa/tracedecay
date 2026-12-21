@@ -553,3 +553,40 @@ and `reason` across both compositions. Standalone defines its own error class.
 
 The CLI rejects `--remember` or `--decisions` without `--history` as a usage error. A malformed
 impact path returns `invalid-input`.
+
+### Shared history over SSH (local extension)
+
+Use an absolute, canonical policy file owned by the operator, mode 0600,
+in a private 0700 directory outside the checkout. Use separate policies
+and outboxes for each project. Both policies list the enrolled physical
+checkout IDs in `origins`, keyed by machine name. Replacing a checkout
+requires re-enrollment. This mode trusts the SSH account on both hosts.
+A peer with shell access to that account also has its normal file access.
+
+The authority sets `role` to `authority`, names itself in `origin`, lists
+permitted remote origins in `peers`, and sets distinct SQLite basenames
+for `history`, `catalog` and `outbox`. The client sets `role` to `client`,
+sets its own `origin` and `outbox`, and supplies `remote` with an SSH alias
+`host` and absolute authority paths `node`, `cli`, `root`, and `policy`.
+Use a preauthenticated SSH alias with a known host key. No daemon is needed.
+
+Both policies must explicitly set `autoGrant` to true for new Codex and
+Claude sessions. Register `tracedecay ROOT --shared-history POLICY --hook PROVIDER`
+for UserPromptSubmit and Stop at the enrolled root. This stores prompt and
+final answer text, not tool output or entire transcripts. Filtering obvious
+secret patterns cannot guarantee that private content is absent. If the
+provider supplies no stable turn ID, identical text in one session can deduplicate.
+
+Use `--history-search WORDS` to discover sessions and `--conversation` to
+recall or expand citations. MCP exposes those reads via `--mcp`. A session
+ID present on multiple origins fails closed for expansion. To stop capture,
+send a JSON capture-revoke operation via --conversation on the originating
+machine. Prior messages remain readable. A revoked grant stays disabled.
+
+Offline events remain in the private SQLite outbox until a subsequent hook
+or --history-sync. Each invocation attempts up to 16 events within a frame
+budget. Check pending and conflicts before switching versions. A conflict
+retains its payload for inspection and will not replace an existing message.
+Search reads the authority's original records on demand and returns up to
+ten excerpts. The catalog contains only session metadata. Old profiles,
+provider UI state, and code graphs are outside this transport.

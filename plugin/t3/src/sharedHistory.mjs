@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema';
 import { checkoutIdentity } from './core/standaloneIdentity.ts';
 import { sanitizeMessage } from './core/messageText.ts';
 import { decodeHook } from './core/providerHook.ts';
+import { captureRequest } from './historyCapture.ts';
 import { conversationHistory } from './standaloneHistory.ts';
 import { conversationId, conversationReadRequest, hash } from './lcm/standaloneConversation.ts';
 
@@ -111,6 +112,12 @@ async function authority(config, request) {
     index.exec('CREATE TABLE IF NOT EXISTS sessions(scope TEXT PRIMARY KEY,origin TEXT,provider TEXT,sessionId TEXT,updated INTEGER)');
     if (action === 'search') return search(config,index,file,input.query);
     if (action === 'conversation') {
+      // Only the originating checkout may revoke its capture. Never return a grant token.
+      if (input.operation === 'capture-revoke' || input.operation === 'capture-status') {
+        const command = Schema.decodeUnknownSync(captureRequest, { onExcessProperty: 'error' })(input);
+        const { state, cursor } = await run(conversationHistory(file, command, Effect.succeed(checkout)));
+        return { state, cursor };
+      }
       const read = Schema.decodeUnknownSync(conversationReadRequest, { onExcessProperty: 'error' })(input);
       const matches = index.prepare('SELECT scope,origin FROM sessions WHERE provider=? AND sessionId=?')
         .all(read.provider,read.sessionId).filter(row => Object.hasOwn(config.origins,row.origin) &&
@@ -120,7 +127,11 @@ async function authority(config, request) {
     }
     requireValid(action === 'deliver' && Array.isArray(input) && input.length <= 16);
     const results = [];
-    for (const event of input) results.push(await ingest(config,index,file,origin,event));
+    for (const event of input) {
+      // A busy writer or an interrupted session must not block unrelated sessions.
+      try { results.push(await ingest(config,index,file,origin,event)); }
+      catch { results.push('retry'); }
+    }
     return { results };
   } finally { index.close(); }
 }
@@ -156,9 +167,14 @@ async function deliver(config, send, event) {
     }
     const results = [];
     if (batch.length) {
-      const reply = await send('deliver',batch.map(row => JSON.parse(row.payload)));
+      const events = batch.map(row => JSON.parse(row.payload));
+      const reply = await send('deliver',events);
       requireValid(Array.isArray(reply.results) && reply.results.length === batch.length);
       for (const [i,state] of reply.results.entries()) {
+        if (state === 'retry') {
+          results.push(state);
+          continue;
+        }
         requireValid(['saved','duplicate','revoked','redacted','conflict'].includes(state));
         if (state === 'conflict') db.prepare("UPDATE pending SET blocked='conflict' WHERE id=?").run(batch[i].id);
         else db.prepare('DELETE FROM pending WHERE id=?').run(batch[i].id);
@@ -173,12 +189,14 @@ async function route(root, path, action, input) {
   const directory = privatePath(dirname(path), true);
   const config = { ...JSON.parse(readFileSync(privatePath(path),'utf8')), directory };
   const { origin, origins } = config;
+  requireValid(Object.hasOwn(origins,origin));
   const checkout = origins[origin];
   requireValid(digest(checkout) && ['client','authority'].includes(config.role));
+  requireValid(config.role === 'client' || new Set([config.catalog,config.history,config.outbox]).size === 3);
   if (action === 'hook') {
     // User-level provider hooks also run outside the enrolled repository.
     const { cwd } = JSON.parse(input.frame.toString('utf8'));
-    if (typeof cwd !== 'string' || realpathSync(cwd) !== realpathSync(root)) return;
+    if (typeof cwd !== 'string' || !isAbsolute(cwd) || realpathSync(cwd) !== realpathSync(root)) return;
     requireValid(config.autoGrant === true && providers.includes(input.provider));
   }
   const identity = await run(checkoutIdentity(root));
@@ -196,7 +214,7 @@ async function route(root, path, action, input) {
     const observation = await run(decodeHook(input.provider,input.frame));
     requireValid(['UserPromptSubmit','Stop'].includes(observation.event));
     const receipt = await deliver(config,send,eventFor(input.provider,observation));
-    requireValid(!receipt.conflicts);
+    requireValid(!receipt.conflicts && !receipt.results.includes('retry'));
     return receipt;
   }
   if (action === 'sync') return deliver(config,send);

@@ -42,12 +42,15 @@ test('emitted PR Lens uses changed lines only for matching TraceDecay workspace 
       await page.evaluate(async ({ text, scope, head, path, operation }) => {
         await window.mount({
           availability: () => ({ available: true }),
-          invoke: (identity, definition, input, options) =>
-            window.readWorkspace(identity, definition.localId, input, options.scope),
         }, {
           url: 'https://github.com/example/fixture/pull/7', environmentId: scope.environmentId,
           headOid: head, commitOid: null, headChecks: null, locale: 'en', hasMoreFiles: false,
-          reviewThreadsTruncated: false, featureContext: { scope, operations: [operation] },
+          reviewThreadsTruncated: false, featureContext: { scope, operations: [{
+            ...operation,
+            read: input => window.readWorkspace({
+              pluginId: operation.pluginId, releaseId: operation.releaseId, hostApiVersion: operation.hostApiVersion,
+            }, operation.localId, input, scope),
+          }] },
           files: [{ path, additions: 1, deletions: 0, viewed: null, unresolvedThreads: 0,
             changedRanges: [{ side: 'right', startLine: 2, endLine: 2 }] }],
           readRevisionFile: async file => file === path

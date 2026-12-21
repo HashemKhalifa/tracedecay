@@ -18,7 +18,8 @@ test(
   async t => {
     const { host, scope, workspaceRoot, createThread } = await hostCode(t);
     const otherThread = 'sibling-thread';
-    await host.run(createThread({ ...scope, threadId: otherThread }), host.infrastructure);
+    await host.run(createThread({ ...scope, threadId: otherThread },
+      { worktreePath: workspaceRoot + '-moved' }), host.infrastructure);
     const { load } = serverImports();
     const Mcp = await load('mcp/McpHttpServer');
     const { McpInvocationContext } = await load('mcp/McpInvocationContext');
@@ -30,7 +31,7 @@ test(
         const runtime = yield* host.Runtime.FeatureRuntime;
         const tool = runtime.tools.find(tool => tool.declaration.localId === 'code-query');
         assert.ok(tool);
-        const { threadId, environmentId, projectId } = scope;
+        const { threadId, environmentId } = scope;
         const input = { operation: 'symbols', filePath: symbol.filePath };
         const response = yield* runtime.invokeTool(
           {
@@ -50,7 +51,7 @@ test(
         const projections = yield* host.Projection.ProjectionStoreV2;
         const mcp = yield* Layer.build(
           Mcp.layerFeatureToolkit.pipe(
-            Mcp.withFeatureRuntime,
+            Layer.provide(Layer.succeed(host.Runtime.FeatureRuntime, runtime)),
             Layer.provideMerge(Mcp.layerInProcessMcpServer),
             Layer.provide(
               Layer.mock(ThreadManagementService)({
@@ -117,36 +118,21 @@ test(
               assert.ok(['unavailable', 'capability_denied'].includes(JSON.parse(text).code), text);
             }
           });
-        let active = true;
-        let checksUntilRevocation = Infinity;
-        let root = workspaceRoot;
-        const issued = yield* registry.issue({
-          ...request,
-          featureRead: {
-            runtimeGeneration: 'fixture-provider-generation',
-            prepare: () =>
-              Effect.sync(() =>
-                active
-                  ? checkout =>
-                      Effect.sync(
-                        () =>
-                          --checksUntilRevocation > 0 &&
-                          active &&
-                          checkout.threadId === threadId &&
-                          checkout.projectId === projectId &&
-                          checkout.workspaceRoot === root &&
-                          checkout.worktreePath === null,
-                      )
-                  : undefined,
-              ),
-          },
-        });
-        const provider = yield* registry.resolve(tokenOf(issued));
-        assert.ok(provider);
+        const issued = yield* registry.issue({ ...request, capabilities: new Set(['project-code']) });
+        const token = tokenOf(issued);
+        const session = yield* registry.resolve(token);
+        assert.ok(session);
+        const provider = {
+          ...session,
+          isSessionCurrent: registry.resolve(token).pipe(Effect.map(current =>
+            current?.thread.providerSessionId === issued.config.providerSessionId &&
+            current.environmentId === environmentId && current.thread.threadId === threadId &&
+            current.capabilities.has('project-code') && current.capabilities.has('orchestration'))),
+        };
         assert.ok(ordinary);
         yield* deny('prior read-only client', readOnly);
-        yield* deny('outside full-access client', {
-          ...provider,
+        yield* deny('outside full-access client without project-code', {
+          ...readOnly,
           client: { ...readOnly.client, access: 'full-access' },
         });
         yield* deny('inbound paired', {
@@ -156,15 +142,7 @@ test(
         });
         yield* deny('ordinary provider', ordinary);
         yield* deny('missing caller', { ...provider, thread: undefined });
-        yield* deny('unrelated thread', provider, otherThread);
-        root = workspaceRoot + '-moved';
-        yield* deny('different checkout', provider);
-        root = workspaceRoot;
-        // The grant can expire while the project worker is reading the checkout.
-        checksUntilRevocation = 2;
-        yield* deny('withdrawn during read', provider);
-        assert.equal(checksUntilRevocation, 0);
-        checksUntilRevocation = Infinity;
+        yield* deny('unrelated thread with another checkout', provider, otherThread);
         const succeeded = yield* call(provider);
         assert.notEqual(succeeded.isError, true, JSON.stringify(succeeded.content));
         const value = JSON.parse(succeeded.content.find(row => row.type === 'text').text).value;
@@ -173,10 +151,17 @@ test(
           ['greet', 'separate'],
         );
         assert.equal(value.checkoutPath, workspaceRoot);
-        active = false;
-        yield* deny('settled run', provider);
-        active = true;
-        yield* registry.revokeProviderSession(issued.config.providerSessionId);
+        // The pinned host rechecks the bearer after dispatch, before returning the result.
+        yield* deny('settled run', { ...provider, isSessionCurrent: Effect.succeed(false) });
+        let checks = 0;
+        yield* deny('withdrawn during read', {
+          ...provider,
+          isSessionCurrent: Effect.suspend(() => ++checks === 2
+            ? registry.revokeProviderSession(issued.config.providerSessionId).pipe(Effect.andThen(provider.isSessionCurrent))
+            : provider.isSessionCurrent),
+        });
+        assert.equal(checks, 2);
+        assert.equal(yield* registry.resolve(token), undefined);
         yield* deny('revoked bearer context', provider);
       }),
     );

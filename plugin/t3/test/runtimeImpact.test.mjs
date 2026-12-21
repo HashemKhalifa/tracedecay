@@ -89,14 +89,18 @@ test('hosted impact opens code and cited decisions with optional PR checks', asy
     readLinkedPullRequest: query => Effect.succeed(({
       detail: {
         part: 'detail', linkKey, revision: 'checks-1',
+        head: { _tag: 'reported', sha: head }, base: { _tag: 'unknown' }, observedAt: new Date(122).toISOString(),
         value: { state: 'open', headSha: head, headBranch: 'feature', baseBranch: 'main', observedAt: 122 },
       },
       activity: {
         part: 'activity', linkKey, revision: 'checks-1',
+        observedAt: new Date(121).toISOString(),
         value: { comments: [], commentCount: 0, commentsTruncated: false, reviewThreads: [], commits: [] },
       },
       checks: {
         part: 'checks', linkKey, revision: 'checks-1',
+        currentHead: { _tag: 'reported', sha: head }, headCurrency: 'unknown',
+        head: { _tag: 'unknown' }, base: { _tag: 'unknown' }, observedAt: new Date(123).toISOString(),
         value: {
           state: 'open', observedAt: 123,
           checks: [{ name: 'verify', status: 'failure' }, { name: 'other', status: 'pending', placeholder: true }],
@@ -114,7 +118,7 @@ test('hosted impact opens code and cited decisions with optional PR checks', asy
       headRef: 'feature', baseRef: 'main', observedAt: 123, detailObservedAt: 122,
       parts: [
         { part: 'detail', state: 'observed', observedAt: 122 },
-        { part: 'activity', state: 'observed', observedAt: null },
+        { part: 'activity', state: 'observed', observedAt: 121 },
         { part: 'checks', state: 'observed', observedAt: 123 },
       ],
       // The checks reply names no commit, so the detail head is not borrowed for it.

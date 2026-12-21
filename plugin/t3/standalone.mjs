@@ -25,6 +25,7 @@ import { standaloneAutomationCli, standaloneAutomationProgram } from './src/stan
 import { makeSourceLookup, readCheckoutFile } from './src/core/codeSource.ts';
 import { makeReadPolicy } from './src/core/readPolicy.ts';
 import { readSourceRange } from './src/core/sourceRange.ts';
+import { sharedHistory } from './src/sharedHistory.mjs';
 import { captureHook } from './src/core/providerHook.ts';
 import { describeOperations, operations, options, usageText } from './src/core/cliOperations.ts';
 import { makeMcpSurface, serveMcpStdio } from './src/core/mcpSurface.ts';
@@ -461,6 +462,9 @@ async function main() {
   const operation = selected[0] ?? operations.find(op => op.flag === null);
   const [root, path, symbol] = positionals;
   const { history, remember: note } = values;
+  const shared = values['shared-history'];
+  if (shared !== undefined && (!shared || history !== undefined)) return usage('Choose one history configuration.');
+  const sharedCall = (action, input) => sharedHistory(root, shared, action, input);
   if (history === '' || history === ':memory:') return usage('tracedecay ' + operation.usage);
   const budget = values['deadline-ms'] === undefined ? defaultDeadlineMs : Number(values['deadline-ms']);
   if (!/^\d+$/.test(values['deadline-ms'] ?? '1') || !Schema.is(deadlineMs)(budget))
@@ -486,9 +490,19 @@ async function main() {
     return runCli(Effect.scoped(impact({ root, history, path, symbol, note }, budget)), streams);
   }
   if (positionals.length !== 1) return usage('tracedecay ' + operation.usage);
+  if (operation.name.startsWith('history-')) {
+    if (!shared) return usage(operation.usage);
+    return runCli(Effect.gen(function* () {
+      if (operation.name === 'history-sync') return yield* sharedCall('sync');
+      if (operation.name === 'history-search') return yield* sharedCall('search', { query: values['history-search'] });
+      const frame = yield* Effect.tryPromise({ try: conversationInput, catch: invalidInput });
+      return yield* sharedCall('receive', frame);
+    }), streams);
+  }
   if (operation.name === 'hook') {
     const program = Effect.scoped(Effect.gen(function* () {
       const frame = yield* Effect.tryPromise({ try: conversationInput, catch: invalidInput });
+      if (shared) return yield* sharedCall('hook', { provider: values.hook, frame });
       return yield* captureHook(root, history ?? process.env.TRACEDECAY_HOOK_HISTORY, values.hook, frame);
     }));
     if (history !== undefined) return runCli(program, streams);
@@ -507,10 +521,11 @@ async function main() {
     return runCli(Effect.scoped(program), streams);
   }
   if (operation.name === 'conversation' || operation.name === 'adopt-history') {
-    if (!history) return usage('tracedecay ' + operation.usage);
+    if (!history && !shared) return usage('tracedecay ' + operation.usage);
     const program = operation.name === 'adopt-history' ? adopt({ root, history }) : Effect.gen(function* () {
       const frame = yield* Effect.tryPromise({ try: conversationInput, catch: invalidInput });
       const request = yield* decodeHistoryFrame(frame);
+      if (shared) return yield* sharedCall('conversation', request);
       return yield* conversation({ root, history, request });
     });
     return runCli(Effect.scoped(program), streams);
@@ -556,6 +571,10 @@ async function main() {
         survey: read('survey', 'survey'),
         fileImpact: input => withQueries('file-impact', queries =>
           impact({ root, history, path: input.path, symbol: input.symbol, analysis: queries.analysis })),
+        ...(shared && {
+          historySearch: input => sharedCall('search', input),
+          history: input => sharedCall('conversation', input),
+        }),
         ...(history !== undefined && {
           decisions: request => withQueries('decisions', () => decisions({ root, history, request })),
           history: input => withQueries('history', queries =>

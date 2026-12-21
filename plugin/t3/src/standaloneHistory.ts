@@ -52,7 +52,7 @@ const loadRun = Effect.fn('TraceDecay.loadConversationRun')(function* (
 });
 
 export const conversationHistory = Effect.fn('TraceDecay.conversationHistory')(function* <E>(
-  file: string, request: unknown, checkout: Effect.Effect<string, E>,
+  file: string, request: unknown, checkout: Effect.Effect<string, E>, grantOnlyIfNew = false,
 ) {
   const input = yield* decodeRequest(request).pipe(Effect.mapError(invalidInput));
   const project = yield* checkout;
@@ -96,7 +96,7 @@ export const conversationHistory = Effect.fn('TraceDecay.conversationHistory')(f
       case 'capture-grant':
       case 'capture-revoke': {
         yield* requireCaptureLedger(db);
-        const state = yield* handleCaptureRequest(db, scope, input);
+        const state = yield* handleCaptureRequest(db, scope, input, grantOnlyIfNew);
         return state.state === 'enabled'
           ? { state: state.state, consentRevision: state.revision, cursor: state.cursor }
           : state;

@@ -71,7 +71,7 @@ export const ensureCaptureSchema = Effect.fn('TraceDecay.ensureCaptureSchema')(f
 });
 
 export const handleCaptureRequest = Effect.fn('TraceDecay.handleCaptureRequest')(function* (
-  db: DatabaseSync, scope: string, input: CaptureRequest,
+  db: DatabaseSync, scope: string, input: CaptureRequest, grantOnlyIfNew = false,
 ) {
   if (input.operation === 'capture-status') return present(yield* readState(db, scope));
   if (input.operation === 'capture-revoke') {
@@ -84,6 +84,10 @@ export const handleCaptureRequest = Effect.fn('TraceDecay.handleCaptureRequest')
     return present(yield* readState(db, scope));
   }
   yield* ensureCaptureSchema(db);
+  // Check under the writer lock. An operator revocation must survive hook retries.
+  if (grantOnlyIfNew && (yield* database(() =>
+    db.prepare(`SELECT 1 FROM ${ledger} WHERE scope=?`).get(scope))))
+    return present(yield* readState(db, scope));
   const revision = randomBytes(32).toString('hex');
   yield* database(() => db.prepare(`INSERT INTO ${ledger}(scope, revision, cursor) VALUES (?, ?, 0)
     ON CONFLICT(scope) DO UPDATE SET revision=excluded.revision`).run(scope, revision));

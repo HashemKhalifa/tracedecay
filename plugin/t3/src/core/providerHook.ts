@@ -58,7 +58,7 @@ function turnObservation(e: typeof codexInput.Type, turnId: string | undefined):
 
 const providers = {
   claude: adapter(Schema.Struct({
-    ...turn, hook_event_name: Schema.Literals(turnEvents), prompt_id: optionalId,
+    ...turn, hook_event_name: Schema.Literals([...turnEvents, 'UserPromptSubmit']), prompt_id: optionalId, prompt: optionalText,
   }), e => turnObservation(e, e.prompt_id)),
   codex: adapter(codexInput, e => turnObservation(e, e.turn_id)),
   cursor: adapter(Schema.Struct({
@@ -102,16 +102,21 @@ const providers = {
 export const hookProvider = Schema.Literals(Object.keys(providers) as (keyof typeof providers)[]);
 const validRecord = Schema.is(exchangeRequest);
 
+export const decodeHook = Effect.fn('TraceDecay.decodeHook')(function* (provider: unknown, frame: Uint8Array) {
+  if (!Schema.is(hookProvider)(provider)) return yield* invalid();
+  const payload: unknown = yield* Effect.try({
+    try: () => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(frame)), catch: invalid,
+  });
+  return yield* providers[provider](payload);
+});
+
 export const captureHook = Effect.fn('TraceDecay.captureHook')(function* (
   root: string, history: string | undefined, provider: unknown, frame: Uint8Array,
 ) {
   if (!Schema.is(hookProvider)(provider)) return yield* invalid();
   if (!history) return yield* denied();
   if (!isAbsolute(history)) return yield* invalid();
-  const payload: unknown = yield* Effect.try({
-    try: () => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(frame)), catch: invalid,
-  });
-  const { cwd, sessionId, event, nativeId, message } = yield* providers[provider](payload);
+  const { cwd, sessionId, event, nativeId, message } = yield* decodeHook(provider, frame);
   const directory = yield* Effect.tryPromise({ try: () => realpath(dirname(history)), catch: denied });
   const file = join(directory, basename(history));
   const checkout = Effect.gen(function* () {

@@ -31,6 +31,21 @@ export interface Option {
 
 export const operations: readonly Operation[] = [
   {
+    name: 'history-request', flag: '--history-request', inputFrom: 'stdin', input: null,
+    usage: '<checkout> --shared-history <config> --history-request',
+    summary: 'Serve a single authenticated SSH history request at the configured authority.', replaces: [],
+  },
+  {
+    name: 'history-search', flag: '--history-search', inputFrom: 'argument', input: Schema.String,
+    usage: '<checkout> --shared-history <config> --history-search <words>',
+    summary: 'Find cited messages across enrolled checkouts and sessions.', replaces: [],
+  },
+  {
+    name: 'history-sync', flag: '--history-sync', inputFrom: 'none', input: null,
+    usage: '<checkout> --shared-history <config> --history-sync',
+    summary: 'Retry pending history deliveries and report outstanding work.', replaces: [],
+  },
+  {
     name: 'file-impact', flag: null, usage: '<checkout> <file> [symbol]', input: clientMethods.fileImpact.input, inputFrom: 'positional',
     summary: 'Read one file: its symbols, their direct callers, the tests that reach them and the saved decisions ' +
       'for the path. This is not node-depth impact; use --project-code with operation "impact" to walk callers ' +
@@ -120,6 +135,11 @@ export const operations: readonly Operation[] = [
 ];
 
 export const options: readonly Option[] = [
+  {
+    name: 'shared-history', flag: '--shared-history', value: Schema.String,
+    appliesTo: ['hook','mcp','conversation','history-request','history-search','history-sync'],
+    summary: 'Use a private checkout-bound shared history policy. Mutually exclusive with --history.',
+  },
   {
     name: 'deadline-ms', flag: '--deadline-ms', appliesTo: ['file-impact', 'project-code', 'source', 'source-range', 'survey', 'automation', 'mcp', 'dashboard', 'lsp'], value: deadlineMs,
     summary: 'Cancel the command or individual server query, including opening and indexing, after this many milliseconds ' +

@@ -24,6 +24,7 @@ import { standaloneCommand, standaloneServerInfo } from './standaloneServerInfo.
 import { FrameReadError, FrameWriteError, readFrames, replyFor, writeFrames } from './stdioFrames.ts';
 import { standaloneSurveyInput } from './survey.ts';
 
+const historySearch = Schema.Struct({ query: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256)) });
 const toolkit = Toolkit.make(
   Tool.make('tracedecay_code_source', {
     description: 'Read current source by symbol name. Narrow ambiguous matches with a checkout-relative filePath and line.',
@@ -42,6 +43,10 @@ const toolkit = Toolkit.make(
   Tool.make('tracedecay_decisions', {
     description: 'Recall saved project decisions or read context for a checkout path, with current citation status.',
     parameters: decisionReadRequest,
+  }),
+  Tool.make('tracedecay_history_search', {
+    description: 'Search shared project conversations across machines. Returns cited excerpts, origin and session IDs.',
+    parameters: historySearch,
   }),
   Tool.make('tracedecay_history', {
     description: 'Recall messages or summaries, expand a cited exchange at its current revision, or read a session handoff.',
@@ -75,6 +80,7 @@ type Queries = {
   projectCode: Query<typeof ProjectCodeQuery.Type>;
   fileImpact: Query<typeof ImpactQuery.Type>;
   survey: Query<typeof standaloneSurveyInput.Type>;
+  historySearch?: Query<typeof historySearch.Type>;
   history?: Query<typeof conversationReadRequest.Type>;
   decisions?: Query<typeof decisionReadRequest.Type>;
 };
@@ -170,6 +176,7 @@ export function makeMcpSurface({ checkoutPath, queries }: { checkoutPath: string
     [toolkit.tools.tracedecay_file_impact.name, handler(ImpactQuery, queries.fileImpact)],
     [toolkit.tools.tracedecay_survey.name, handler(standaloneSurveyInput, queries.survey)],
   ]);
+  if (queries.historySearch) handlers.set(toolkit.tools.tracedecay_history_search.name, handler(historySearch, queries.historySearch));
   if (queries.history) handlers.set(toolkit.tools.tracedecay_history.name, handler(conversationReadRequest, queries.history));
   if (queries.decisions) handlers.set(toolkit.tools.tracedecay_decisions.name, handler(decisionReadRequest, queries.decisions));
   return {

@@ -14,7 +14,7 @@ const byName = Object.fromEntries(operations.map(operation => [operation.name, o
 
 test('the registry names every standalone operation once with its input', () => {
   assert.deepEqual(operations.map(({ name }) => name),
-    ['file-impact', 'project-code', 'source', 'source-range', 'survey', 'decisions', 'conversation', 'hook', 'adopt-history', 'automation', 'mcp', 'dashboard', 'lsp']);
+    ['history-request', 'history-search', 'history-sync', 'file-impact', 'project-code', 'source', 'source-range', 'survey', 'decisions', 'conversation', 'hook', 'adopt-history', 'automation', 'mcp', 'dashboard', 'lsp']);
   assert.equal(byName.automation.input, AutomationRequest);
   for (const flag of ['automation-store', 'automation-output', 'automation-config'])
     assert.deepEqual(options.find(option => option.name === flag).appliesTo, ['automation']);
